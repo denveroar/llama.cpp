@@ -1,3 +1,4 @@
+
 package com.example.llama
 
 import android.net.Uri
@@ -18,9 +19,10 @@ import com.arm.aichat.InferenceEngine
 import com.arm.aichat.gguf.GgufMetadata
 import com.arm.aichat.gguf.GgufMetadataReader
 import com.google.android.material.floatingactionbutton.FloatingActionButton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -30,50 +32,80 @@ import java.util.UUID
 
 class MainActivity : AppCompatActivity() {
 
-    // Android views
     private lateinit var ggufTv: TextView
     private lateinit var messagesRv: RecyclerView
     private lateinit var userInputEt: EditText
     private lateinit var userActionFab: FloatingActionButton
 
-    // Arm AI Chat inference engine
-    private lateinit var engine: InferenceEngine
-    private var generationJob: Job? = null
-
-    // Conversation states
+    private var engine: InferenceEngine? = null
+    private var engineReady = false
     private var isModelReady = false
+    private var isLoadingModel = false
+
+    private var generationJob: Job? = null
     private val messages = mutableListOf<Message>()
-    private val lastAssistantMsg = StringBuilder()
     private val messageAdapter = MessageAdapter(messages)
+    private val lastAssistantMsg = StringBuilder()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContentView(R.layout.activity_main)
-        // View model boilerplate and state management is out of this basic sample's scope
-        onBackPressedDispatcher.addCallback { Log.w(TAG, "Ignore back press for simplicity") }
 
-        // Find views
+        onBackPressedDispatcher.addCallback {
+            Log.w(TAG, "Back pressed")
+            finish()
+        }
+
         ggufTv = findViewById(R.id.gguf)
         messagesRv = findViewById(R.id.messages)
-        messagesRv.layoutManager = LinearLayoutManager(this).apply { stackFromEnd = true }
-        messagesRv.adapter = messageAdapter
         userInputEt = findViewById(R.id.user_input)
         userActionFab = findViewById(R.id.fab)
 
-        // Arm AI Chat initialization
-        lifecycleScope.launch(Dispatchers.Default) {
-            engine = AiChat.getInferenceEngine(applicationContext)
+        messagesRv.layoutManager = LinearLayoutManager(this).apply {
+            stackFromEnd = true
+        }
+        messagesRv.adapter = messageAdapter
+
+        userInputEt.isEnabled = false
+        userActionFab.isEnabled = false
+
+        ggufTv.text = "Initializing NOVA AI..."
+
+        // Select a model by tapping the model status.
+        ggufTv.setOnClickListener {
+            if (!engineReady) {
+                showToast("AI engine is still initializing")
+            } else if (isLoadingModel || generationJob?.isActive == true) {
+                showToast("Please wait until the current task finishes")
+            } else {
+                getContent.launch(arrayOf("*/*"))
+            }
         }
 
-        // Upon CTA button tapped
+        // The send button ONLY sends messages.
         userActionFab.setOnClickListener {
-            if (isModelReady) {
-                // If model is ready, validate input and send to engine
-                handleUserInput()
-            } else {
-                // Otherwise, prompt user to select a GGUF metadata on the device
-                getContent.launch(arrayOf("*/*"))
+            handleUserInput()
+        }
+
+        // Initialize the native inference engine.
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val newEngine = AiChat.getInferenceEngine(applicationContext)
+
+                withContext(Dispatchers.Main) {
+                    engine = newEngine
+                    engineReady = true
+                    ggufTv.text = "NOVA AI • Tap to select a model"
+                    showToast("NOVA AI is ready")
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Engine initialization failed", e)
+
+                withContext(Dispatchers.Main) {
+                    ggufTv.text = "Engine initialization failed"
+                    showToast("Could not initialize AI engine")
+                }
             }
         }
     }
@@ -81,155 +113,205 @@ class MainActivity : AppCompatActivity() {
     private val getContent = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
-        Log.i(TAG, "Selected file uri:\n $uri")
         uri?.let { handleSelectedModel(it) }
     }
 
-    /**
-     * Handles the file Uri from [getContent] result
-     */
     private fun handleSelectedModel(uri: Uri) {
-        // Update UI states
+        val currentEngine = engine
+
+        if (currentEngine == null || !engineReady) {
+            showToast("AI engine is not ready")
+            return
+        }
+
+        isLoadingModel = true
+        isModelReady = false
+
+        userInputEt.isEnabled = false
         userActionFab.isEnabled = false
-        userInputEt.hint = "Parsing GGUF..."
-        ggufTv.text = "Parsing metadata from selected file \n$uri"
 
-        lifecycleScope.launch(Dispatchers.IO) {
-            // Parse GGUF metadata
-            Log.i(TAG, "Parsing GGUF metadata...")
-            contentResolver.openInputStream(uri)?.use {
-                GgufMetadataReader.create().readStructuredMetadata(it)
-            }?.let { metadata ->
-                // Update UI to show GGUF metadata to user
-                Log.i(TAG, "GGUF parsed: \n$metadata")
-                withContext(Dispatchers.Main) {
-                    ggufTv.text = metadata.toString()
-                }
+        ggufTv.text = "Reading model information..."
+        userInputEt.hint = "Loading model..."
 
-                // Ensure the model file is available
-                val modelName = metadata.filename() + FILE_EXTENSION_GGUF
-                contentResolver.openInputStream(uri)?.use { input ->
-                    ensureModelFile(modelName, input)
-                }?.let { modelFile ->
-                    loadModel(modelName, modelFile)
+        lifecycleScope.launch {
+            try {
+                val modelFile = withContext(Dispatchers.IO) {
+                    val metadata = contentResolver.openInputStream(uri)?.use {
+                        GgufMetadataReader.create().readStructuredMetadata(it)
+                    } ?: throw Exception("Could not read model metadata")
+
+                    val modelName = metadata.filename() + FILE_EXTENSION_GGUF
 
                     withContext(Dispatchers.Main) {
-                        isModelReady = true
-                        userInputEt.hint = "Type and send a message!"
-                        userInputEt.isEnabled = true
-                        userActionFab.setImageResource(R.drawable.outline_send_24)
-                        userActionFab.isEnabled = true
+                        ggufTv.text = "Copying $modelName..."
                     }
+
+                    val file = File(ensureModelsDirectory(), modelName)
+
+                    if (!file.exists() || file.length() == 0L) {
+                        contentResolver.openInputStream(uri)?.use { input ->
+                            FileOutputStream(file).use { output ->
+                                input.copyTo(output)
+                            }
+                        } ?: throw Exception("Could not open selected model")
+                    }
+
+                    file
                 }
+
+                withContext(Dispatchers.Main) {
+                    ggufTv.text = "Loading ${modelFile.name}..."
+                }
+
+                withContext(Dispatchers.IO) {
+                    currentEngine.loadModel(modelFile.path)
+                }
+
+                isModelReady = true
+
+                ggufTv.text = "NOVA AI • ${modelFile.name}"
+                userInputEt.hint = "Ask NOVA AI..."
+                userInputEt.isEnabled = true
+                userActionFab.isEnabled = true
+
+                showToast("Model loaded successfully!")
+
+            } catch (e: Exception) {
+                Log.e(TAG, "Model loading failed", e)
+
+                ggufTv.text = "Model loading failed • Tap to retry"
+                userInputEt.hint = "Select a model first"
+
+                showToast("Could not load model: ${e.message}")
+
+            } finally {
+                isLoadingModel = false
             }
         }
     }
 
-    /**
-     * Prepare the model file within app's private storage
-     */
-    private suspend fun ensureModelFile(modelName: String, input: InputStream) =
-        withContext(Dispatchers.IO) {
-            File(ensureModelsDirectory(), modelName).also { file ->
-                // Copy the file into local storage if not yet done
-                if (!file.exists()) {
-                    Log.i(TAG, "Start copying file to $modelName")
-                    withContext(Dispatchers.Main) {
-                        userInputEt.hint = "Copying file..."
-                    }
-
-                    FileOutputStream(file).use { input.copyTo(it) }
-                    Log.i(TAG, "Finished copying file to $modelName")
-                } else {
-                    Log.i(TAG, "File already exists $modelName")
-                }
-            }
-        }
-
-    /**
-     * Load the model file from the app private storage
-     */
-    private suspend fun loadModel(modelName: String, modelFile: File) =
-        withContext(Dispatchers.IO) {
-            Log.i(TAG, "Loading model $modelName")
-            withContext(Dispatchers.Main) {
-                userInputEt.hint = "Loading model..."
-            }
-            engine.loadModel(modelFile.path)
-        }
-
-    /**
-     * Validate and send the user message into [InferenceEngine]
-     */
     private fun handleUserInput() {
-        userInputEt.text.toString().also { userMsg ->
-            if (userMsg.isEmpty()) {
-                Toast.makeText(this, "Input message is empty!", Toast.LENGTH_SHORT).show()
-            } else {
-                userInputEt.text = null
-                userInputEt.isEnabled = false
-                userActionFab.isEnabled = false
+        if (!isModelReady) {
+            showToast("Tap the model name above to select a GGUF model")
+            return
+        }
 
-                // Update message states
-                messages.add(Message(UUID.randomUUID().toString(), userMsg, true))
-                lastAssistantMsg.clear()
-                messages.add(Message(UUID.randomUUID().toString(), lastAssistantMsg.toString(), false))
+        if (generationJob?.isActive == true) {
+            showToast("NOVA is still responding")
+            return
+        }
 
-                generationJob = lifecycleScope.launch(Dispatchers.Default) {
-                    engine.sendUserPrompt(userMsg)
-                        .onCompletion {
-                            withContext(Dispatchers.Main) {
-                                userInputEt.isEnabled = true
-                                userActionFab.isEnabled = true
-                            }
-                        }.collect { token ->
-                            withContext(Dispatchers.Main) {
-                                val messageCount = messages.size
-                                check(messageCount > 0 && !messages[messageCount - 1].isUser)
+        val userMsg = userInputEt.text.toString().trim()
 
-                                messages.removeAt(messageCount - 1).copy(
-                                    content = lastAssistantMsg.append(token).toString()
-                                ).let { messages.add(it) }
+        if (userMsg.isEmpty()) {
+            return
+        }
 
-                                messageAdapter.notifyItemChanged(messages.size - 1)
-                            }
-                        }
+        val currentEngine = engine ?: run {
+            showToast("AI engine is unavailable")
+            return
+        }
+
+        userInputEt.text.clear()
+        userInputEt.isEnabled = false
+        userActionFab.isEnabled = false
+
+        // Add the user's message and an empty assistant message.
+        messages.add(
+            Message(UUID.randomUUID().toString(), userMsg, true)
+        )
+
+        lastAssistantMsg.clear()
+
+        messages.add(
+            Message(UUID.randomUUID().toString(), "", false)
+        )
+
+        messageAdapter.notifyItemRangeInserted(
+            messages.size - 2,
+            2
+        )
+
+        messagesRv.scrollToPosition(messages.size - 1)
+
+        generationJob = lifecycleScope.launch(Dispatchers.Default) {
+            try {
+                currentEngine.sendUserPrompt(userMsg).collect { token ->
+
+                    withContext(Dispatchers.Main) {
+                        if (isFinishing || isDestroyed) return@withContext
+
+                        lastAssistantMsg.append(token)
+
+                        val lastIndex = messages.lastIndex
+
+                        messages[lastIndex] = messages[lastIndex].copy(
+                            content = lastAssistantMsg.toString()
+                        )
+
+                        messageAdapter.notifyItemChanged(lastIndex)
+
+                        messagesRv.scrollToPosition(lastIndex)
+                    }
+                }
+
+                withContext(Dispatchers.Main) {
+                    if (lastAssistantMsg.isEmpty()) {
+                        updateAssistantMessage("No response generated.")
+                    }
+                }
+
+            } catch (e: CancellationException) {
+                throw e
+
+            } catch (e: Exception) {
+                Log.e(TAG, "Generation failed", e)
+
+                withContext(Dispatchers.Main) {
+                    updateAssistantMessage(
+                        "Sorry, generation failed: ${e.message ?: "Unknown error"}"
+                    )
+                }
+
+            } finally {
+                withContext(Dispatchers.Main) {
+                    if (!isFinishing && !isDestroyed) {
+                        userInputEt.isEnabled = isModelReady
+                        userActionFab.isEnabled = isModelReady
+                    }
                 }
             }
         }
     }
 
-    /**
-     * Run a benchmark with the model file
-     */
-    @Deprecated("This benchmark doesn't accurately indicate GUI performance expected by app developers")
-    private suspend fun runBenchmark(modelName: String, modelFile: File) =
-        withContext(Dispatchers.Default) {
-            Log.i(TAG, "Starts benchmarking $modelName")
-            withContext(Dispatchers.Main) {
-                userInputEt.hint = "Running benchmark..."
-            }
-            engine.bench(
-                pp=BENCH_PROMPT_PROCESSING_TOKENS,
-                tg=BENCH_TOKEN_GENERATION_TOKENS,
-                pl=BENCH_SEQUENCE,
-                nr=BENCH_REPETITION
-            ).let { result ->
-                messages.add(Message(UUID.randomUUID().toString(), result, false))
-                withContext(Dispatchers.Main) {
-                    messageAdapter.notifyItemChanged(messages.size - 1)
-                }
-            }
-        }
+    private fun updateAssistantMessage(content: String) {
+        if (messages.isNotEmpty() && !messages.last().isUser) {
+            val index = messages.lastIndex
 
-    /**
-     * Create the `models` directory if not exist.
-     */
-    private fun ensureModelsDirectory() =
-        File(filesDir, DIRECTORY_MODELS).also {
-            if (it.exists() && !it.isDirectory) { it.delete() }
-            if (!it.exists()) { it.mkdir() }
+            messages[index] = messages[index].copy(
+                content = content
+            )
+
+            messageAdapter.notifyItemChanged(index)
+            messagesRv.scrollToPosition(index)
         }
+    }
+
+    private fun ensureModelsDirectory(): File {
+        return File(filesDir, DIRECTORY_MODELS).also {
+            if (it.exists() && !it.isDirectory) {
+                it.delete()
+            }
+
+            if (!it.exists()) {
+                it.mkdirs()
+            }
+        }
+    }
+
+    private fun showToast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
 
     override fun onStop() {
         generationJob?.cancel()
@@ -237,20 +319,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        engine.destroy()
+        generationJob?.cancel()
+
+        try {
+            engine?.destroy()
+        } catch (e: Exception) {
+            Log.e(TAG, "Engine cleanup failed", e)
+        }
+
+        engine = null
         super.onDestroy()
     }
 
     companion object {
-        private val TAG = MainActivity::class.java.simpleName
-
+        private const val TAG = "NOVA_AI"
         private const val DIRECTORY_MODELS = "models"
         private const val FILE_EXTENSION_GGUF = ".gguf"
-
-        private const val BENCH_PROMPT_PROCESSING_TOKENS = 512
-        private const val BENCH_TOKEN_GENERATION_TOKENS = 128
-        private const val BENCH_SEQUENCE = 1
-        private const val BENCH_REPETITION = 3
     }
 }
 
@@ -262,6 +346,7 @@ fun GgufMetadata.filename() = when {
             } ?: name
         }
     }
+
     architecture?.architecture != null -> {
         architecture?.architecture?.let { arch ->
             basic.uuid?.let { uuid ->
@@ -269,6 +354,7 @@ fun GgufMetadata.filename() = when {
             } ?: "$arch-${System.currentTimeMillis()}"
         }
     }
+
     else -> {
         "model-${System.currentTimeMillis().toHexString()}"
     }
