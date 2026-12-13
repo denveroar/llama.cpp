@@ -30,11 +30,7 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
         with:
-          packages: |
-            platform-tools
-            platforms;android-36
-            cmake;3.31.6
-            ndk;29.0.13113456
+          packages: 'platform-tools platforms;android-36 cmake;3.31.6 ndk;29.0.13113456'
 
       - name: Build NOVA AI APK
         run: |
