@@ -8,7 +8,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.example.llama.aichat"
+        applicationId = "com.nova.ai"
 
         minSdk = 33
         targetSdk = 36
