@@ -12,5 +12,6 @@
         android:layout_height="wrap_content"
         android:background="@drawable/bg_assistant_message"
         android:padding="12dp"
-        android:textColor="@android:color/black" />
+        android:textSize="15sp"
+        android:textColor="#FFFFFF" />
 </LinearLayout>
