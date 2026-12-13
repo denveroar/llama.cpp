@@ -1,9 +1,8 @@
+
 <?xml version="1.0" encoding="utf-8"?>
 <androidx.constraintlayout.widget.ConstraintLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
-    xmlns:tools="http://schemas.android.com/tools"
-    android:id="@+id/main"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#101116">
@@ -12,8 +11,7 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="vertical"
-        android:padding="16dp"
-        tools:context=".MainActivity">
+        android:padding="16dp">
 
         <TextView
             android:layout_width="match_parent"
@@ -22,27 +20,15 @@
             android:textColor="#FFFFFF"
             android:textSize="25sp"
             android:textStyle="bold"
-            android:paddingTop="12dp"
-            android:paddingBottom="4dp"/>
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="YOUR PRIVATE OFFLINE AI"
-            android:textColor="#9295A5"
-            android:textSize="11sp"
-            android:letterSpacing="0.12"
-            android:paddingBottom="12dp"/>
+            android:padding="8dp"/>
 
         <TextView
             android:id="@+id/gguf"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="#1B1D27"
-            android:text="No AI model loaded. Import a GGUF model to begin."
-            android:textColor="#C5C8D5"
-            android:textSize="12sp"
-            android:padding="12dp"/>
+            android:text="No model selected"
+            android:textColor="#A99FFF"
+            android:padding="8dp"/>
 
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/messages"
@@ -50,43 +36,33 @@
             android:layout_height="0dp"
             android:layout_weight="1"
             android:clipToPadding="false"
-            android:paddingTop="12dp"
-            android:paddingBottom="12dp"
-            android:scrollbars="vertical"
-            app:reverseLayout="true"
-            tools:listitem="@layout/item_message_assistant"/>
+            android:paddingVertical="8dp"/>
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
-            android:gravity="center_vertical"
-            android:background="#1B1D27"
-            android:padding="6dp">
+            android:gravity="center_vertical">
 
             <EditText
                 android:id="@+id/user_input"
-                android:enabled="false"
                 android:layout_width="0dp"
-                android:layout_weight="1"
                 android:layout_height="wrap_content"
-                android:minHeight="48dp"
-                android:padding="10dp"
-                android:background="@android:color/transparent"
+                android:layout_weight="1"
+                android:hint="Ask NOVA AI..."
                 android:textColor="#FFFFFF"
-                android:textColorHint="#9295A5"
-                android:hint="Import a GGUF model first..."
+                android:textColorHint="#999999"
+                android:backgroundTint="#7165F5"
                 android:inputType="textMultiLine"
                 android:maxLines="4"/>
 
             <com.google.android.material.floatingactionbutton.FloatingActionButton
                 android:id="@+id/fab"
-                android:enabled="true"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_margin="4dp"
-                android:contentDescription="Import model or send message"
-                android:src="@drawable/outline_folder_open_24"
+                android:layout_marginStart="10dp"
+                android:contentDescription="Send message"
+                android:src="@android:drawable/ic_menu_send"
                 app:backgroundTint="#7165F5"
                 app:tint="#FFFFFF"/>
 
